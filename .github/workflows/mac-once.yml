@@ -8,9 +8,12 @@ on:
       target:
         required: true
         default: universal-apple-darwin
+      runner:
+        required: true
+        default: macos-latest
 jobs:
   mac:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 60
     env:
       RUSTFLAGS: "-Awarnings"
@@ -61,6 +64,6 @@ jobs:
           echo "exit ${CODE:-0}"
       - uses: actions/upload-artifact@v4
         with:
-          name: acelens-mac
+          name: acelens-mac-${{ inputs.runner }}
           path: out/
           retention-days: 1
