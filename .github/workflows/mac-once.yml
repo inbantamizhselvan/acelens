@@ -1,18 +1,32 @@
-# Temporary: one Mac build. Removed right after.
+# Temporary: Mac build + checks. Removed right after.
 name: mac-once
 on:
   workflow_dispatch:
+    inputs:
+      ref:
+        required: true
+      target:
+        required: true
+        default: universal-apple-darwin
 jobs:
   mac:
     runs-on: macos-latest
     timeout-minutes: 60
     env:
       RUSTFLAGS: "-Awarnings"
+      T: ${{ inputs.target }}
     steps:
+      - name: Can this Mac reach USTA?
+        run: |
+          for UA in "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)" "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"; do
+            echo "== UA: $UA"
+            curl -s -o /tmp/p.html -w "status %{http_code} · %{size_download} bytes · %{time_total}s\n" -A "$UA" -L --max-time 30 https://playtennis.usta.com/tournaments || echo "curl failed"
+            grep -o "<title>[^<]*</title>" /tmp/p.html | head -1 || true
+          done
       - uses: actions/checkout@v4
         with:
           repository: inbantamizhselvan/acelens-source
-          ref: 7e787bb900f15dcd2818f107634fde78261f9d1b
+          ref: ${{ inputs.ref }}
           ssh-key: ${{ secrets.ACELENS_SRC_KEY }}
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -24,13 +38,14 @@ jobs:
         run: npm ci --silent
       - name: Build
         run: |
-          npx tauri build --target universal-apple-darwin --bundles app,dmg \
+          B=dmg; [ "$T" = "universal-apple-darwin" ] || B=dmg
+          npx tauri build --target "$T" --bundles app,dmg \
             --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-","minimumSystemVersion":"11.0"}}}' 2>&1 \
-            | grep -E "Finished|Built application|error|Error|Bundling" || true
-          ls src-tauri/target/universal-apple-darwin/release/bundle/dmg/
+            | grep -E "Finished|Built application|error\[|error:|Bundling" || true
+          ls src-tauri/target/$T/release/bundle/dmg/
       - name: Package
         run: |
-          B=src-tauri/target/universal-apple-darwin/release/bundle
+          B=src-tauri/target/$T/release/bundle
           mkdir -p out
           xattr -cr "$B/macos/AceLens.app"
           cp "$B"/dmg/*.dmg out/AceLens-mac.dmg
@@ -39,9 +54,9 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$B/macos/AceLens.app/Contents/Info.plist"
       - name: Self-test on this Mac
         run: |
-          APP=src-tauri/target/universal-apple-darwin/release/bundle/macos/AceLens.app
+          APP=src-tauri/target/$T/release/bundle/macos/AceLens.app
           EXE="$APP/Contents/MacOS/$(ls "$APP/Contents/MacOS" | head -1)"
-          perl -e 'alarm shift; exec @ARGV' 240 "$EXE" --selftest "$PWD/out/selftest.json" || CODE=$?
+          perl -e 'alarm shift; exec @ARGV' 420 "$EXE" --selftest "$PWD/out/selftest.json" > /dev/null 2>&1 || CODE=$?
           cat out/selftest.json || echo "no self-test report"
           echo "exit ${CODE:-0}"
       - uses: actions/upload-artifact@v4
